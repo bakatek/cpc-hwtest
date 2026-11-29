@@ -2,9 +2,11 @@
 """Fabrique DSKTEST.DSK : disquette de test (EDSK) pour DSKTEST.BIN.
 
 Usage : python3 mkdsktest.py DSKTEST.BIN DSKTEST.DSK
+        python3 mkdsktest.py FDCTIME.BIN FDCTIME.DSK   (meme disquette, autre programme)
 
 - format DATA d'AMSDOS (secteurs #C1-#C9, 512 octets), 42 pistes, 1 face ;
-- DSKTEST.BIN (avec son en-tete AMSDOS) dans le catalogue -> RUN"DSKTEST.BIN"
+- le programme (DSKTEST.BIN ou FDCTIME.BIN, avec en-tete AMSDOS) dans le
+  catalogue, sous son nom -> RUN"DSKTEST.BIN" / RUN"FDCTIME.BIN"
 - pistes speciales a contenu connu, relues et verifiees par DSKTEST.BIN.
   Les donnees d'un secteur (piste physique T, ID R) sont produites par le
   LFSR 16 bits de Galois (polynome #B400), graine ((T << 8) | R) xor #A55A,
@@ -68,7 +70,12 @@ def special_tracks():
              for i in range(3)]
     # 27 : non formatee
     t[27] = []
+    # 28 : format de la demo phX : 10 secteurs de 512, GAP#3 de &32 (FDCTIME)
+    t[28] = [lfsr_sector(28, 28, 0, 0xC1 + i, 2) for i in range(10)]
     return t
+
+
+GAPS = {28: 0x32}                       # GAP#3 du format (octet &16 de l'en-tete de piste)
 
 
 def amsdos_tracks(binfile, name, ext):
@@ -92,8 +99,10 @@ def amsdos_tracks(binfile, name, ext):
 
 
 def build(binfile, out):
+    import os
+    name, ext = os.path.splitext(os.path.basename(binfile))
     tracks = {trk: data_track(trk) for trk in range(NTRACKS)}
-    tracks.update(amsdos_tracks(binfile, 'DSKTEST', 'BIN'))
+    tracks.update(amsdos_tracks(binfile, name.upper()[:8], ext[1:].upper()[:3] or 'BIN'))
     sp = special_tracks()
     assert all(trk >= 2 for trk in sp), "conflit avec le catalogue"
     tracks.update(sp)
@@ -106,7 +115,7 @@ def build(binfile, out):
             sizes.append(0)
             continue
         hdr = bytearray(b'Track-Info\r\n' + b'\0' * 4)
-        hdr += bytes([trk, 0, 0, 0, max(s.n for s in secs), len(secs), 0x4E, 0xE5])
+        hdr += bytes([trk, 0, 0, 0, max(s.n for s in secs), len(secs), GAPS.get(trk, 0x4E), 0xE5])
         for s in secs:
             hdr += bytes([s.c, s.h, s.r, s.n, s.st1, s.st2]) + struct.pack('<H', len(s.data))
         assert len(hdr) <= 256

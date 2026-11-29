@@ -45,7 +45,7 @@ Pour chaque ligne :
 
 Pour les lignes 6 à 8, **ADR** est l'adresse d'appel de la routine, et **LU** l'octet bas du résultat. Le numéro de passe s'affiche en haut à droite.
 
-Bord **vert** : tout est à 0. Bord **rouge** : au moins une erreur. Sans extension, les lignes 4 à 6 affichent `--`.
+Bord **vert** : tout est à 0. Bord **rouge** : au moins une erreur. (Avant le 29/11/2026, le bord restait rouge même sans erreur : l'indicateur était écrasé par l'affichage.) Sans extension, les lignes 4 à 6 affichent `--`.
 
 Si une routine exécutée (lignes 6 à 8) est fausse, le programme peut planter au lieu de compter l'erreur. Un plantage juste après le lancement désigne donc ces lignes.
 
@@ -67,6 +67,6 @@ Si une routine exécutée (lignes 6 à 8) est fausse, le programme peut planter 
 | Après correction (/RD relevé à 47 ns, GPIO32 forcé après) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 
 ## Limites
-- **Couverture de la page 3.** Seuls 384 octets de la page 3 sont testés (ceux que l'écran n'affiche pas). Une erreur de timing touche n'importe quelle adresse, donc ces octets suffisent à la voir.
-- **Ligne 5 sur PicoCPC/464.** Dès la première écriture en C3, la PicoCPC sert elle-même les lectures de la page 3. La DRAM de cette page peut en effet être en retard sur sa copie. La ligne 5 relit alors cette copie, pas la DRAM : elle ne mesure vraiment la DRAM qu'au premier tour de la première passe. L'écran, lui, montre toujours la DRAM.
+- **Couverture de la page 3.** Seuls 384 octets de la page 3 sont testés (ceux que l'écran n'affiche pas), par `LD` et `PUSH`. Un défaut de timing qui ne touche que certaines formes d'écriture, ou rarement, peut passer : **C3TEST** teste 6 Ko avec toutes les formes d'écriture.
+- **Ligne 5 sur PicoCPC/464 (firmware d'avant le 28/11/2026, sans GPIO33).** Dès la première écriture en C3, la PicoCPC sert elle-même les lectures de la page 3. La DRAM de cette page peut en effet être en retard sur sa copie. La ligne 5 relit alors cette copie, pas la DRAM : elle ne mesure vraiment la DRAM qu'au premier tour de la première passe. L'écran, lui, montre toujours la DRAM.
 - **ROM basse non testée.** L'écriture sous la ROM basse n'est pas testée : il faudrait la configuration C2, qui remplace aussi la zone du programme.
