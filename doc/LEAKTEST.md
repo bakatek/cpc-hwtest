@@ -3,9 +3,19 @@
 **Fichier :** `leaktest.asm` + `cpclib.asm` · **Binaire :** `LEAKTEST.BIN`
 
 ## Question posée
-Quand on écrit dans une page d'extension (config `&C4` par défaut, constante `LT_CFG`), la **RAM interne** (#4000-#7FFF en C0) reçoit-elle aussi l'écriture ? Et **dans quelles conditions** : rafales avec la page déjà sélectionnée, ou écriture **juste après** l'OUT de sélection ?
+Quand on écrit dans une page d'extension (octet `LT_CFG`, envoyé sur le registre `BASE_R`), la **RAM interne** (#4000-#7FFF en C0) reçoit-elle aussi l'écriture ? Et **dans quelles conditions** : rafales avec la page déjà sélectionnée, ou écriture **juste après** l'OUT de sélection ?
 
 Origine : MEMTEST signale une fuite (test 0B) après des rafales PUSH sur la page &C4 d'un 464 avec PicoCPC (octets de base remis à &00 = valeur du premier motif PUSH).
+
+## Registre de sélection (`BASE_R`, modification de Rodrik du 29/11/2026)
+Le même octet ne désigne pas la même page selon le registre : en `#7Fxx` (forme Gate Array) la page est donnée par les bits 3-5 (pages 0-7) ; en `#7Exx` (registre « RAM7 ») par les bits 3-6 (pages 8-15). L'ancienne version sélectionnait la page en `#7FC0` dans les boucles 4-6 alors que `lt_sel` et les vérifications passaient par l'autre registre. La page écrite n'était donc jamais celle relue, et ces trois lignes donnaient le même nombre de « perdus » (`#4000`), que la mémoire soit saine ou non.
+
+Désormais la sélection **et** le retour en config 0 passent par le même registre :
+- `BASE_R` : `#7EC0` ou `#7FC0`, selon le registre à tester ;
+- `LT_CFG` : l'octet de la page testée ;
+- `RES_CFG` (`#C0`, config 0) : ne pas modifier.
+
+L'écran affiche maintenant la sélection complète (`BASE_R` poids fort + `LT_CFG`, par exemple `&7EFF`).
 
 ## Déroulement
 La RAM de base #4000-#7FFF contient un motif de référence (`L xor H xor #3C`). Pour chaque scénario :

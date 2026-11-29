@@ -29,11 +29,28 @@
 ;   - fuites/pertes en 4 mais pas en 5 -> SELECTION DE PAGE trop lente
 ;     (l'ecriture arrive avant que la nouvelle config soit prise en compte)
 ;   - fuites partout, meme en 0 -> decodage / RAMDIS / connecteur
+;   - memes chiffres exacts en 4, 5 et 6 quel que soit le delai entre l'OUT et
+;     l'ecriture : pas une course, une erreur de registre (voir BASE_R ci-dessous).
 ;
 ;  BASIC :  MEMORY &7FFF:LOAD"LEAKTEST.BIN",&8000:CALL &8000
 ; =====================================================================
 
-LT_CFG  equ #C4                 ; page d'extension testee (modifiable)
+;----------------------------------------------------------------------
+; REGISTRE DE SELECTION (modification de Rodrik, 29/11/2026)
+;  Le meme octet ne designe pas la meme page selon le registre :
+;   #7Fxx = forme Gate Array : page = bits 3..5 (pages 0..7)
+;   #7Exx = registre "RAM7"  : page = bits 3..6 (pages 8..15)
+;  L'ancienne version selectionnait la page en #7FC0 dans les boucles 4-6
+;  alors que lt_sel et les verifications passaient par l'autre registre :
+;  la page ecrite n'etait jamais la page relue, d'ou un nombre de "perdus"
+;  constant (#4000) sur ces trois lignes, memoire saine ou non.
+;  Regle : selection ET retour en config 0 par le MEME registre, BASE_R.
+;  BASE_R : #7EC0 ou #7FC0 selon le registre a tester ; LT_CFG : la page.
+;  Ne pas toucher a RES_CFG.
+;----------------------------------------------------------------------
+BASE_R  equ #7EC0               ; registre de selection : #7EC0 ou #7FC0
+LT_CFG  equ #FF                 ; octet de selection de la page testee
+RES_CFG equ #C0                 ; config 0 sur le meme registre = RAM interne
 NS      equ 7                   ; nombre de lignes du tableau
 SZ      equ 9                   ; taille d'une ligne de statistiques
 
@@ -52,7 +69,9 @@ lt_start:
         ld hl,lt_m0
         call lib_prt
         ld a,LT_CFG             ; page reellement testee
-        call lib_hex8
+        ld hl,BASE_R
+        ld l,a
+        call lib_hex16
         ld de,#0100
         call lib_locate
         ld hl,lt_m1
@@ -84,7 +103,7 @@ lt_n1:  push de
         ld hl,lt_m3
         call lib_prt
         ; RAM de base #4000-#7FFF (C0) = L xor H xor #3C
-        ld bc,#7FC0
+        ld bc,BASE_R            ; meme registre que lt_sel, config 0 = RAM interne
         out (c),c
         ld hl,#4000
 lt_f1:  ld a,l
@@ -213,10 +232,10 @@ lt_lh1:
         ret
 
 lt_out0:                        ; 4) OUT page / ecriture immediate / OUT C0
-        ld bc,#7FC0
-        out (c),c
+        ld bc,BASE_R            ; meme registre que lt_sel
+        out (c),c               ; #C0 = config 0 -> RAM interne
         ld d,LT_CFG
-        ld e,#C0
+        ld e,RES_CFG            ; retour en config 0, meme registre
         ld a,(lt_val)
         ld hl,#4000
 lt_o01:
@@ -231,10 +250,10 @@ lt_o01:
         ret
 
 lt_out4:                        ; 5) idem avec 4 NOP apres l'OUT
-        ld bc,#7FC0
-        out (c),c
+        ld bc,BASE_R            ; meme registre que lt_sel
+        out (c),c               ; #C0 = config 0 -> RAM interne
         ld d,LT_CFG
-        ld e,#C0
+        ld e,RES_CFG
         ld a,(lt_val)
         ld hl,#4000
 lt_o41:
@@ -253,10 +272,10 @@ lt_o41:
         ret
 
 lt_outp:                        ; 6) OUT page / PUSH immediat / OUT C0
-        ld bc,#7FC0
-        out (c),c
+        ld bc,BASE_R            ; meme registre que lt_sel
+        out (c),c               ; #C0 = config 0 -> RAM interne
         ld d,LT_CFG
-        ld e,#C0
+        ld e,RES_CFG
         ld a,(lt_val)
         ld h,a
         ld l,a
@@ -279,7 +298,7 @@ lt_op1:
 ;----------------------------------------------------------------------
 lt_sel:                         ; selectionne la page (preserve A)
         push af
-        ld bc,#7F00
+        ld bc,BASE_R
         ld a,LT_CFG
         out (c),a
         pop af
@@ -313,8 +332,8 @@ lt_ec2: inc hl
         ret
 
 lt_bchk:                        ; FUITES : base #4000-#7FFF (C0) modifiee ?
-        ld bc,#7FC0             ; chaque octet fautif est compte, note,
-        out (c),c               ; puis REPARE
+        ld bc,BASE_R            ; meme registre que lt_sel
+        out (c),c               ; #C0 = config 0 -> RAM interne
         ld hl,#4000
 lt_bc1: ld a,l
         xor h
