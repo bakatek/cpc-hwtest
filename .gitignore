@@ -39,3 +39,11 @@ __pycache__/
 *.pyc
 
 # Compiled binaries in build/ (*.BIN) stay tracked.
+
+# --- Sorties d'assemblage laissées dans src/ (les binaires suivis sont dans build/) ---
+src/*.BIN
+src/*.CPR
+src/*.DSK
+
+# --- Notes de session locales ---
+resume
