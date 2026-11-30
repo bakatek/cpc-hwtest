@@ -15,7 +15,17 @@ Désormais la sélection **et** le retour en config 0 passent par le même regis
 - `LT_CFG` : l'octet de la page testée ;
 - `RES_CFG` (`#C0`, config 0) : ne pas modifier.
 
-L'écran affiche maintenant la sélection complète (`BASE_R` poids fort + `LT_CFG`, par exemple `&7EFF`).
+## Pages testées (30/11/2026)
+`BASE_R` et `LT_CFG` ne sont plus des constantes : le test passe tour à tour, une boucle de 6 scénarios par page, sur une liste de 8 pages :
+- `&7FC4`–`&7FC7` : RAM étendue **interne** du 6128 (banque 0 ; sur 464 / 664 : 1re banque d'une extension) ;
+- `&7FCC`, `&7FFF` : extension par le registre `#7Fxx` (banques 1 et 7) ;
+- `&7EC4`, `&7EFF` : extension par le registre `#7Exx` (banques 8 et 15, PicoCPC 960 Ko).
+
+Au départ, chaque page est détectée (`#A5` écrit dans la page, `#5A` en base `#4000`, la page doit relire `#A5` et la base garder `#5A`) ; les pages absentes sont sautées et marquées `----`. La valeur V change à chaque tour complet des pages.
+
+L'écran ne montre que des **compteurs cumulés** : le tableau des scénarios (toutes pages confondues) et la ligne **PAGES** (fuites + perdus par page). Rien ne change de page en page à l'écran ; une page fautive se repère sur la ligne PAGES.
+
+Validé le 30/11/2026 sur 6128 + PicoCPC (960 Ko) : 8 pages présentes, 0 fuite, 0 perdu.
 
 ## Déroulement
 La RAM de base #4000-#7FFF contient un motif de référence (`L xor H xor #3C`). Pour chaque scénario :

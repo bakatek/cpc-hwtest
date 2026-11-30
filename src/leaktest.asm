@@ -32,6 +32,16 @@
 ;   - memes chiffres exacts en 4, 5 et 6 quel que soit le delai entre l'OUT et
 ;     l'ecriture : pas une course, une erreur de registre (voir BASE_R ci-dessous).
 ;
+;  PAGES TESTEES (30/11/2026) : tour a tour, une boucle (6 scenarios) par page :
+;   &7FC4-&7FC7 : RAM etendue du 6128 (banque 0, interne a la machine ; sur 464
+;                 / 664 : 1re banque d'une extension)
+;   &7FCC, &7FFF : extension par #7Fxx (banques 1 et 7)
+;   &7EC4, &7EFF : extension par #7Exx (banques 8 et 15, PicoCPC 960 Ko)
+;  Les pages absentes (464 nu, extension plus petite) sont detectees au depart
+;  et sautees. La valeur V change a chaque tour complet des pages.
+;  Ligne PAGES : anomalies (fuites + perdus) cumulees par page. L'ecran ne
+;  montre que des compteurs cumules (rien ne change de page en page a l'ecran).
+;
 ;  BASIC :  MEMORY &7FFF:LOAD"LEAKTEST.BIN",&8000:CALL &8000
 ; =====================================================================
 
@@ -45,12 +55,10 @@
 ;  la page ecrite n'etait jamais la page relue, d'ou un nombre de "perdus"
 ;  constant (#4000) sur ces trois lignes, memoire saine ou non.
 ;  Regle : selection ET retour en config 0 par le MEME registre, BASE_R.
-;  BASE_R : #7EC0 ou #7FC0 selon le registre a tester ; LT_CFG : la page.
-;  Ne pas toucher a RES_CFG.
+;  lt_reg : #7EC0 ou #7FC0 (octet bas #C0 = config 0, RAM interne, sur le
+;  meme registre) ; lt_pg : la page. Pris dans lt_pages, page par page.
 ;----------------------------------------------------------------------
-BASE_R  equ #7EC0               ; registre de selection : #7EC0 ou #7FC0
-LT_CFG  equ #FF                 ; octet de selection de la page testee
-RES_CFG equ #C0                 ; config 0 sur le meme registre = RAM interne
+NP      equ 8                   ; nombre de pages de la liste
 NS      equ 7                   ; nombre de lignes du tableau
 SZ      equ 9                   ; taille d'une ligne de statistiques
 
@@ -68,10 +76,7 @@ lt_start:
         call lib_locate
         ld hl,lt_m0
         call lib_prt
-        ld a,LT_CFG             ; page reellement testee
-        ld hl,BASE_R
-        ld l,a
-        call lib_hex16
+        call lt_detect          ; pages presentes
         ld de,#0100
         call lib_locate
         ld hl,lt_m1
@@ -103,7 +108,9 @@ lt_n1:  push de
         ld hl,lt_m3
         call lib_prt
         ; RAM de base #4000-#7FFF (C0) = L xor H xor #3C
-        ld bc,BASE_R            ; meme registre que lt_sel, config 0 = RAM interne
+        ld bc,#7FC0             ; config 0 = RAM interne
+        out (c),c
+        ld bc,#7EC0
         out (c),c
         ld hl,#4000
 lt_f1:  ld a,l
@@ -114,13 +121,16 @@ lt_f1:  ld a,l
         ld a,h
         cp #80
         jr nz,lt_f1
-        ld hl,lt_tab            ; RAZ des statistiques
-        ld b,NS*SZ
+        ld hl,lt_tab            ; RAZ des statistiques (et compteurs par page)
+        ld b,NS*SZ+2*NP
 lt_z1:  ld (hl),0
         inc hl
         djnz lt_z1
         xor a
         ld (lt_vi),a
+        ld a,NP-1
+        ld (lt_pi),a
+        call lt_next            ; 1re page presente
 
 ;----------------------------------------------------------------------
 ; BOUCLE : pour chaque scenario
@@ -171,8 +181,7 @@ lt_l1:  push bc
         dec b
         jp nz,lt_l1
         call lt_show
-        ld hl,lt_vi
-        inc (hl)
+        call lt_next            ; page suivante (V change au tour complet)
         jp lt_loop
 
 lt_jphl: jp (hl)
@@ -232,10 +241,11 @@ lt_lh1:
         ret
 
 lt_out0:                        ; 4) OUT page / ecriture immediate / OUT C0
-        ld bc,BASE_R            ; meme registre que lt_sel
+        ld bc,(lt_reg)          ; meme registre que lt_sel
         out (c),c               ; #C0 = config 0 -> RAM interne
-        ld d,LT_CFG
-        ld e,RES_CFG            ; retour en config 0, meme registre
+        ld a,(lt_pg)
+        ld d,a
+        ld e,c                  ; retour en config 0 (#C0), meme registre
         ld a,(lt_val)
         ld hl,#4000
 lt_o01:
@@ -250,10 +260,11 @@ lt_o01:
         ret
 
 lt_out4:                        ; 5) idem avec 4 NOP apres l'OUT
-        ld bc,BASE_R            ; meme registre que lt_sel
+        ld bc,(lt_reg)          ; meme registre que lt_sel
         out (c),c               ; #C0 = config 0 -> RAM interne
-        ld d,LT_CFG
-        ld e,RES_CFG
+        ld a,(lt_pg)
+        ld d,a
+        ld e,c
         ld a,(lt_val)
         ld hl,#4000
 lt_o41:
@@ -272,10 +283,11 @@ lt_o41:
         ret
 
 lt_outp:                        ; 6) OUT page / PUSH immediat / OUT C0
-        ld bc,BASE_R            ; meme registre que lt_sel
+        ld bc,(lt_reg)          ; meme registre que lt_sel
         out (c),c               ; #C0 = config 0 -> RAM interne
-        ld d,LT_CFG
-        ld e,RES_CFG
+        ld a,(lt_pg)
+        ld d,a
+        ld e,c
         ld a,(lt_val)
         ld h,a
         ld l,a
@@ -298,10 +310,89 @@ lt_op1:
 ;----------------------------------------------------------------------
 lt_sel:                         ; selectionne la page (preserve A)
         push af
-        ld bc,BASE_R
-        ld a,LT_CFG
+        ld bc,(lt_reg)
+        ld a,(lt_pg)
         out (c),a
         pop af
+        ret
+
+;----------------------------------------------------------------------
+; lt_detect : lt_pres[i] = 1 si la page i existe : #A5 ecrit en page,
+; #5A en base #4000 (config 0), la page doit relire #A5. Base retablie.
+;----------------------------------------------------------------------
+lt_detect:
+        ld hl,lt_pages
+        ld de,lt_pres
+        ld b,NP
+lt_dt1: push bc
+        ld b,(hl)               ; registre
+        ld c,#C0
+        inc hl
+        ld a,(hl)               ; page
+        inc hl
+        push hl
+        out (c),a
+        ld hl,#4000
+        ld (hl),#A5
+        out (c),c               ; config 0
+        ld (hl),#5A
+        out (c),a
+        ld a,(hl)
+        out (c),c
+        cp #A5
+        ld a,0
+        jr nz,lt_dt2
+        ld a,(hl)               ; la base doit avoir garde #5A
+        cp #5A
+        ld a,0
+        jr nz,lt_dt2
+        inc a
+lt_dt2: ld (de),a
+        inc de
+        pop hl
+        pop bc
+        djnz lt_dt1
+        ret
+
+;----------------------------------------------------------------------
+; lt_next : page presente suivante (lt_pi, lt_reg, lt_pg, lt_pcnt) ;
+; au retour a la 1re page de la liste, V change (lt_vi + 1).
+; Aucune page presente : reste sur la 1re (tout sera compte perdu).
+;----------------------------------------------------------------------
+lt_next:
+        ld c,NP
+lt_nx1: ld a,(lt_pi)
+        inc a
+        cp NP
+        jr c,lt_nx2
+        xor a
+        ld hl,lt_vi
+        inc (hl)
+lt_nx2: ld (lt_pi),a
+        ld e,a
+        ld d,0
+        ld hl,lt_pres
+        add hl,de
+        ld a,(hl)
+        or a
+        jr nz,lt_nx3
+        dec c
+        jr nz,lt_nx1
+lt_nx3: ld a,(lt_pi)
+        add a,a
+        ld e,a
+        ld hl,lt_pages
+        add hl,de
+        ld a,(hl)
+        ld (lt_reg+1),a
+        ld a,#C0
+        ld (lt_reg),a
+        inc hl
+        ld a,(hl)
+        ld (lt_pg),a
+        ld hl,lt_pcn
+        add hl,de
+        ld (lt_pcnt),hl
         ret
 
 lt_prefill:                     ; page = ~V, ecriture lente, page fixe
@@ -332,7 +423,7 @@ lt_ec2: inc hl
         ret
 
 lt_bchk:                        ; FUITES : base #4000-#7FFF (C0) modifiee ?
-        ld bc,BASE_R            ; meme registre que lt_sel
+        ld bc,(lt_reg)          ; meme registre que lt_sel
         out (c),c               ; #C0 = config 0 -> RAM interne
         ld hl,#4000
 lt_bc1: ld a,l
@@ -358,6 +449,14 @@ lt_bcf: ld e,a                  ; attendu
 lt_incix:                       ; incremente le mot 16 bits en (IX+A)
         push hl                 ; preserve HL, DE, BC
         push de
+        cp 5                    ; fuite (0) ou perdu (7) : compteur de la page
+        jr z,lt_ii0
+        ld hl,(lt_pcnt)
+        inc (hl)
+        jr nz,lt_ii0
+        inc hl
+        inc (hl)
+lt_ii0:
         push ix
         pop hl
         ld e,a
@@ -378,6 +477,68 @@ lt_ii1: pop de
 ;  +5 iterations (16b) +7 octets perdus dans la page (16b)
 ;----------------------------------------------------------------------
 lt_show:
+        ld de,#0F00
+        call lib_locate
+        ld hl,lt_m6
+        call lib_prt
+        ld b,0                  ; lignes PAGES : &rrpp:nnnn (---- = absente), 4 par ligne
+lt_sp1: push bc
+        ld a,b
+        and 3
+        jr nz,lt_sp3
+        ld a,b
+        rrca
+        rrca
+        add a,#10
+        ld d,a
+        ld e,0
+        call lib_locate
+lt_sp3: ld a,b
+        add a,a
+        ld e,a
+        ld d,0
+        ld hl,lt_pages
+        add hl,de
+        ld d,(hl)               ; registre (#7F / #7E)
+        inc hl
+        ld e,(hl)               ; page
+        push de
+        ld a,'&'
+        call lib_putc
+        pop hl
+        push hl
+        call lib_hex16
+        ld a,':'
+        call lib_putc
+        pop de
+        pop bc
+        push bc
+        ld hl,lt_pres
+        ld e,b
+        ld d,0
+        add hl,de
+        ld a,(hl)
+        or a
+        jr nz,lt_sp4
+        ld hl,lt_m7
+        call lib_prt
+        jr lt_sp5
+lt_sp4: ld hl,lt_pcn
+        ld a,b
+        add a,a
+        ld e,a
+        add hl,de
+        ld a,(hl)
+        inc hl
+        ld h,(hl)
+        ld l,a
+        call lib_hex16
+lt_sp5: call lt_sp2
+        pop bc
+        inc b
+        ld a,b
+        cp NP
+        jr nz,lt_sp1
         ld ix,lt_tab
         ld d,4
         ld b,NS
@@ -422,8 +583,9 @@ lt_sh1: push bc
         call lib_hex8
         ret
 
-lt_sp2: ld a,' '
+lt_sp2: ld a,' '                 ; 2 espaces (lib_putc ne garde pas A)
         call lib_putc
+        ld a,' '
         jp lib_putc
 
 ;----------------------------------------------------------------------
@@ -432,12 +594,14 @@ lt_sp2: ld a,' '
 lt_scen: dw lt_push,lt_ldi,lt_ldhl,lt_out0,lt_out4,lt_outp
 lt_vals: db #00,#FF,#55,#AA
 
-lt_m0:  db "LEAKTEST - fuites extension -> RAM de base, page &",0
+lt_m0:  db "LEAKTEST - fuites RAM etendue -> RAM de base (compteurs cumules, toutes pages)",0
 lt_m1:  db "Ecrit V dans la page ; compte les octets modifies en base et non recus en page",0
 lt_m2:  db "Fuite = octet de la RAM de base #4000-#7FFF modifie (repare ensuite)",0
 lt_m3:  db "Perdu = octet de la page qui n'a pas recu V   (valeurs en hexa)",0
 lt_m4:  db "Valeur V : &",0
-lt_m5:  db "   boucles : &",0
+lt_m5:  db "   tours des pages : &",0
+lt_m6:  db "PAGES (fuites + perdus cumules par page, -- = absente) :",0
+lt_m7:  db "----",0
 lt_hdr: db "Scenario                          Iter  Fuite Adr. Lu  Perdu",0
 lt_nm0:  db "Remplissage lent (reference)      ",0
 lt_nm1:  db "PUSH deroules, page fixe          ",0
@@ -451,6 +615,13 @@ lt_val:  db 0
 lt_vi:   db 0
 lt_ssp:  dw 0
 lt_tab:  ds NS*SZ
+lt_pcn:  ds 2*NP                ; compteurs par page (a la suite de lt_tab : RAZ commune)
+lt_pages: db #7F,#C4, #7F,#C5, #7F,#C6, #7F,#C7, #7F,#CC, #7F,#FF, #7E,#C4, #7E,#FF
+lt_pres: ds NP
+lt_pi:   db 0
+lt_reg:  dw #7FC0
+lt_pg:   db #C4
+lt_pcnt: dw lt_pcn
 
         include "cpclib.asm"
 lt_fin:

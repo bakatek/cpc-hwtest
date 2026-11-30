@@ -7,7 +7,7 @@ Vérifier en continu les fonctions du Gate Array (40007 / 40010) que les démos 
 
 ## Ce qui est fait à chaque boucle
 1. **Rafale d'OUT** : 256 × (bord, encre 2, encre 3, registre de mode). Les bandes colorées dans le bord sont **normales**.
-2. **Pagination ROM** : la ROM basse est activée par blocs de 32 octets (DI, très court) et la somme de #1000-#3FFF doit être identique à la référence.
+2. **Pagination ROM** : la ROM basse est activée par blocs de 8 octets (DI, très court) et la somme de #1000-#3FFF doit être identique à la référence.
 3. **RAM sous la ROM** : ROM coupée, #1000-#3FFF doit garder son motif.
 4. **12 HALT** (2 trames).
 
@@ -34,3 +34,5 @@ Toute erreur → message en bas de l'écran.
 
 ## Historique
 La première version pouvait se figer à cause d'un **bug du programme** (`LD A,I` sur Z80 NMOS) : corrigé, ne pas tenir compte des plantages de cette version.
+
+**30/11/2026 — faux INT/TRAME corrigé.** Les blocs « ROM activée » faisaient 32 octets : ~384 µs (6 lignes) d'interruptions coupées. L'interruption de la VSYNC arrive 2 lignes après son début ; si un bloc commençait juste avant, elle était prise après la fin d'une VSYNC de 8 lignes (R3 = `#8E` posé par le firmware) et la trame comptait faux : ~7 % d'erreurs INT/TRAME sur un 6128 + PicoCPC sain. Blocs de 8 octets (~1,5 ligne) : 0 erreur. Les erreurs INT/TRAME des versions précédentes ne sont pas fiables.

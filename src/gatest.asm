@@ -248,17 +248,19 @@ ga_rc1: ld a,l
 
 ;---------------------------------------------------------------------
 ; Somme 16 bits de la ROM basse #1000-#3FFF.
-; Lue par blocs de 32 octets avec DI + ROM ON, puis ROM OFF + EI : les
-; interruptions ne sont jamais bloquees plus de quelques lignes (sinon l'INT de
-; VSYNC serait vue en retard et compterait faux).
+; Lue par blocs de 8 octets avec DI + ROM ON, puis ROM OFF + EI : les
+; interruptions ne sont jamais bloquees plus de ~2 lignes. Avec 32 octets
+; (~384 us = 6 lignes de DI), l'INT de VSYNC (2 lignes apres son debut) pouvait
+; etre prise apres la fin d'une VSYNC de 8 lignes (R3 = #8E du firmware) :
+; ~7 % de trames comptees fausses sur un 6128 sain (30/11/2026).
 ;---------------------------------------------------------------------
 ga_romsum:                      ; HL = somme de #1000-#3FFF lue ROM ON
-        ld hl,0                 ; par blocs de 32 octets (INT bloquees peu de temps)
+        ld hl,0                 ; par blocs de 8 octets (INT bloquees peu de temps)
         ld de,#1000
 ga_rs1: di
         ld bc,#7F8A
         out (c),c
-        ld b,32
+        ld b,8
 ga_rs2: ld a,(de)
         add a,l
         ld l,a

@@ -36,7 +36,7 @@
 ;  BASIC :  MEMORY &7FFF:LOAD"MAPTEST.BIN",&8000:CALL &8000
 ; =====================================================================
 
-NR      equ 9                   ; lignes du tableau
+NR      equ 14                  ; lignes du tableau
 SZ      equ 6                   ; erreurs (2), adresse (2), attendu, lu
 ROUNDS  equ 16
 REF     equ #3C                 ; motif de reference de la RAM de base
@@ -115,6 +115,9 @@ mt_r1:  push bc
         call mt_t3
         call mt_t7
         call mt_t8
+        ld a,(mt_noext)
+        or a
+        call z,mt_t9            ; C2 (lignes 9 a 13)
         pop bc
         djnz mt_r1
         ld hl,(mt_pass)
@@ -404,6 +407,133 @@ mt_t8:  call mt_c3c
         jp mt_res
 
 ;----------------------------------------------------------------------
+; 9 a D : configuration C2 (pages 4, 5, 6, 7 de l'extension sur les 64 Ko)
+; Le programme est d'abord recopie en page 6 (vue en #8000 en C2) : le
+; code continue donc a s'executer apres le OUT &C2. Les compteurs sont
+; mis a jour dans la copie, puis rapatries en C0. Pile en page 6.
+;----------------------------------------------------------------------
+MT_ICNT equ #9F10
+
+mt_t9:  call mt_c0
+        ld a,REF                ; base pages 0 et 1 (blocs caches) = reference
+        ld (mt_key),a
+        xor a
+        ld (mt_cmode),a
+        ld a,#07
+        call mt_wr
+        ld a,#47
+        call mt_wr
+        ld a,(mt_seed)
+        xor #C2
+        ld (mt_key),a
+        ld bc,#7FC6             ; copie du programme en page 6
+        out (c),c
+        ld hl,#8000
+        ld de,#4000
+        ld bc,mt_fin-#8000
+        ldir
+        ld bc,#7FC2
+        out (c),c
+        ; --- en C2 : le code tourne depuis la page 6
+        ld a,#07                ; 9 : pages 4 (#0000), 5 (#4000), 7 (#C000)
+        call mt_wr
+        ld a,#47
+        call mt_wr
+        ld a,#C7
+        call mt_wr
+        ld ix,mt_tab+9*SZ
+        ld a,#07
+        call mt_ck
+        ld a,#47
+        call mt_ck
+        ld a,#C7
+        call mt_ck
+        ld a,(mt_key)
+        ld (mt_k2),a
+        ld de,#2000             ; A : execution en page 4 puis en page 7
+        call mt_put
+        ld hl,#2000
+        call mt_patch
+        ld hl,0
+        ld (MT_RESULT),hl
+        call #2000
+        ld ix,mt_tab+10*SZ
+        ld de,#2000
+        call mt_res
+        ld de,#E000
+        call mt_put
+        ld hl,#E000
+        call mt_patch
+        ld hl,0
+        ld (MT_RESULT),hl
+        call #E000
+        ld ix,mt_tab+10*SZ
+        ld de,#E000
+        call mt_res
+        ld a,(mt_k2)
+        ld (mt_key),a
+        ld hl,mt_isr            ; D : IM 1, routine en #0038 (page 4)
+        ld de,#0038
+        ld bc,mt_isre-mt_isr
+        ldir
+        xor a
+        ld (MT_ICNT),a
+        im 1
+        ei
+        ld b,12
+mt_i1:  halt
+        djnz mt_i1
+        di
+        ld a,(MT_ICNT)
+        cp 12
+        jr c,mt_i2
+        cp 14
+        jr c,mt_i3
+mt_i2:  ld c,12
+        ld hl,#0038
+        ld ix,mt_tab+13*SZ
+        call mt_err
+mt_i3:  ld bc,#7FC0
+        out (c),c
+        ; --- retour en C0 : compteurs rapatries depuis la page 6
+        ld bc,#7FC6
+        out (c),c
+        ld hl,mt_tab-#4000
+        ld de,mt_tab
+        ld bc,NR*SZ
+        ldir
+        ld bc,#7FC4             ; B : relecture par #4000 en C4, C5, C7
+        out (c),c
+        ld ix,mt_tab+11*SZ
+        ld a,#47
+        call mt_ck
+        ld bc,#7FC5
+        out (c),c
+        ld a,#47
+        call mt_ck
+        ld bc,#7FC7
+        out (c),c
+        ld a,#47
+        call mt_ck
+        call mt_c0
+        ld a,REF                ; C : base pages 0 et 1 intactes
+        ld (mt_key),a
+        ld ix,mt_tab+12*SZ
+        ld a,#07
+        call mt_ck
+        ld a,#47
+        jp mt_ck
+
+mt_isr: push af                 ; copiee en #0038 (page 4)
+        ld a,(MT_ICNT)
+        inc a
+        ld (MT_ICNT),a
+        pop af
+        ei
+        ret
+mt_isre:
+
+;----------------------------------------------------------------------
 ; affichage du tableau, bord vert (tout a 0) ou rouge
 ;----------------------------------------------------------------------
 mt_show:
@@ -415,7 +545,8 @@ mt_show:
         call lib_hex16
         ld ix,mt_tab
         ld d,3
-        ld c,0                  ; C <> 0 : au moins une erreur
+        xor a
+        ld (mt_bad),a          ; <> 0 : au moins une erreur (lib_locate detruit BC)
 mt_s1:  push de
         ld e,40
         call lib_locate
@@ -426,7 +557,10 @@ mt_s1:  push de
         cp 3+4
         jr c,mt_s3
         cp 3+7
-        jr nc,mt_s3
+        jr c,mt_s5
+        cp 3+9
+        jr c,mt_s3
+mt_s5:
         ld hl,mt_mx
         call lib_prt
         jr mt_s4
@@ -434,9 +568,10 @@ mt_s3:  ld l,(ix+0)
         ld h,(ix+1)
         ld a,h
         or l
-        or c
-        ld c,a
-        push bc
+        ld b,a
+        ld a,(mt_bad)
+        or b
+        ld (mt_bad),a
         call lib_hex16
         ld a,' '
         call lib_putc
@@ -453,7 +588,6 @@ mt_s3:  ld l,(ix+0)
         call lib_putc
         ld a,(ix+5)
         call lib_hex8
-        pop bc
 mt_s4:  ld de,SZ
         add ix,de
         pop de
@@ -461,7 +595,7 @@ mt_s4:  ld de,SZ
         ld a,d
         cp 3+NR
         jr nz,mt_s1
-        ld a,c
+        ld a,(mt_bad)
         or a
         ld a,#52                ; vert
         jr z,mt_s2
@@ -482,11 +616,18 @@ mt_nm0: db "0 C3 ecr #4000 -> C0 lect #C000",0
         db "6 C1 exec page 7 en #C000",0
         db "7 C3 exec page 3 en #4000",0
         db "8 C3 ecr code -> exec C0 #C000",0
+        db "9 C2 ecr/lect pages 4, 5, 7",0
+        db "A C2 exec page 4 et page 7",0
+        db "B C2 ecr -> relu en C4/C5/C7",0
+        db "C C2 : fuite RAM base pages 0, 1",0
+        db "D C2 interruptions IM 1 (page 4)",0
 
 mt_seed:  db 0
 mt_key:   db 0
 mt_cmode: db 0
 mt_noext: db 0
+mt_k2:    db 0
+mt_bad:  db 0
 mt_pass:  dw 0
 mt_sp:    dw 0
 mt_tab:   ds NR*SZ
