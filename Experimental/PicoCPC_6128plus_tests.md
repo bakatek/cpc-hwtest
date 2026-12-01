@@ -14,7 +14,7 @@ Ce firmware est validé sur 464 et 6128. **Il n'a jamais tourné sur un Plus** :
 | `firmware/picocpc_e2-20261201c.uf2` | le firmware à tester |
 | `SD/` | fichiers à copier **à la racine de la carte SD** (voir § 2) |
 | `SD/6128+.cfg` | configuration du 6128+ pour ce firmware |
-| `SD/ROM/` | OS 6128 (clavier AZERTY `FR_PIPE`, et `UK`) |
+| `SD/ROM/` | OS 6128 (clavier AZERTY `FR_PIPE`, et `UK`), BASIC 1.1, AMSDOS 0.5 (celle de `6128+.cfg`), AMSDOS 0.7 du Plus (en réserve) |
 | `SD/Cartridge/` | CART128, CART256, CART512, CARTCFG (cartouches de test) |
 | `SD/HDD/TESTS/` | programmes de test (MAPTEST, GATEST, Z80TEST…) |
 | `SD/Floppy/` | `DSKTEST.DSK` (test du lecteur virtuel) |
@@ -26,8 +26,7 @@ Ce firmware est validé sur 464 et 6128. **Il n'a jamais tourné sur un Plus** :
 
 1. **Sauvegarder la carte SD actuelle** (au moins `6128+.cfg`, qui va être remplacé) et garder le `.uf2` du firmware officiel pour revenir en arrière.
 2. Copier le contenu de `SD/` à la racine de la SD.
-   - **Fichiers non fournis** (droits d'auteur), à garder sur la SD, ils y sont déjà avec le firmware officiel :
-     - `ROM/BASIC 1.1 (slot 0).rom` et `ROM/AMSDOS_0.5 (slot 7).rom` ;
+   - **Jeux non fournis** (droits d'auteur), à garder sur la SD, ils y sont déjà avec le firmware officiel :
      - dans `Cartridge/` : `Sonic the Hedgehog.cpr`, `Pang Plus.cpr`, `(Plus Compat) Batman The Movie.cpr`, `(CPC) Alcon 2020.cpr`, `(CPC) Red Sunset.cpr` ;
      - dans `Floppy/` : `Batman (1986).dsk`.
    - Un jeu absent : sauter son test. Les dossiers `ROM`, `Cartridge`, `HDD` et `Floppy` existent déjà : les fichiers s'y ajoutent.
