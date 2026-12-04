@@ -23,6 +23,8 @@ Chaque test tourne **sans le firmware** (DI ou interruptions maîtrisées, ROM b
 | **SPLITSNA** | `src/splitsna.asm` | **Écran découpé par interruptions**, pour tester la sauvegarde et la restauration d'instantanés `.SNA` (Alcon figé après rechargement, 6128 + PicoCPC). L'image est faite de 3 trames CRTC de 13 rangées ; le gestionnaire d'interruptions lit la VSYNC puis écrit les registres CRTC selon son rang (0, 3, 5) ; seule la 3e zone a une VSYNC. Compteurs : images, images **irrégulières** (pas 6 interruptions entre deux VSYNC), images **sans VSYNC**. Après une sauvegarde puis un rechargement, tout doit rester à `0000`, bord vert. | [doc/SPLITSNA.md](doc/SPLITSNA.md) |
 | **GLITCH** | `src/glitch.asm` | **Rebonds (impulsions parasites) sur toutes les entrées du RP2350B de la PicoCPC**, avec le firmware de test `pioglitch4`. Le firmware observe GPIO0-31 (analyseur PIO, 11 ns) et GPIO32-47 (lecture logicielle) pendant 11 activités (PUSH, LDI, LD, OUT + écriture en page `&C4` puis en RAM de base, ROM basse, IN, NOP) et compte les impulsions d'1 et 2 échantillons par broche : A8-A15, D0-D7, RFSH, IORQ, MREQ, RD/WR séparés selon le multiplexeur (A0-A7 non mesurables), D0-D7 séparés selon qui pilote (CPC / PicoCPC) ; v2 : compteurs par activité, creux/pics, position par rapport au multiplexeur, tracé du 1er rebond. Verdict sur le bus CPC : `AUCUN` ou `*** REBONDS`. | [doc/GLITCH.md](doc/GLITCH.md) |
 | **PINMAP** | `src/pinmap.asm` | **Brochage du RP2350B de la PicoCPC**, avec le firmware de test `pioglitch4` : pour chacune des 48 GPIO, fonction (PIO0/1/2, SIO, I2C, SPI, UART, USB…), sens (entrée / vue en sortie) et rôle connu sur la carte (multiplexeur, bus, RFSH/IORQ/MREQ/RD-WR, ROMDIS/RAMDIS). Complément de GLITCH : une broche en sortie qui change est pilotée, ce n'est pas du bruit. | [doc/PINMAP.md](doc/PINMAP.md) |
+| **OPLPLAY** | `src/oplplay.asm`<br>`src/mkoplsong.py` | **Carte son Willy (OPL3)** en `&FEBC`–`&FEBE` : vraie carte (OPL3LPT, S2P) ou émulée (PicoCPC, `[OPL] Emulate=1`).<br>• **Détection** par les timers de la puce, comme les programmes : timers arrêtés et indicateurs remis à zéro, état lu (attendu `&00`) ; timer 1 lancé, attente, état lu (attendu `&C0`). Une OPL3LPT est en écriture seule : la détection échoue mais la musique joue.<br>• **Musique originale** en boucle (8 mesures, écrite pour ce test) : mélodie, accords, basse, et un écho à droite sur le **banc 1** (mode OPL3, stéréo par `&C0`) ; écritures au rythme du VSYNC, comme un lecteur de musique. Compteur de boucles. Arrêt par reset. | — |
+| **PCTEST** | `src/pctest.asm` | **Carte PlayCity** (Z80 CTC + 2 YMZ294) : vraie carte ou émulée (PicoCPC, `[PLAYCITY] Emulate=1`).<br>• **T1** NMI de la voie 1 en timer (prédiviseur 256, constante 32) : 488 sur 50 trames.<br>• **T2** NMI toutes les 32 µs pendant une boucle courte.<br>• **T3** voie 1 en compteur sur **CURSOR** du CRTC (curseur sur 8 lignes, constante 8) : 50 sur 50 trames.<br>• **T4** INT en **IM 2**, voie 2 en timer (16 ms) : 62 ; **T5** voies 2 + 3 en compteur 16 bits (10 ms) : 100 ; vecteurs `&14` / `&16`.<br>• Puis une gamme à droite puis à gauche (les deux YMZ), en boucle. Arrêt par reset. | — |
 | *(bibliothèque)* | `src/cpclib.asm` | Pas un test : routines communes (affichage mode 2 avec la fonte de la ROM, hexadécimal, attente, lecture et écriture de l'AY via le PPI), incluses par tous les tests sauf RAMTEST. | [doc/CPCLIB.md](doc/CPCLIB.md) |
 
 Les binaires prêts à l'emploi (avec en-tête AMSDOS), la disquette de test `DSKTEST.DSK` et les cartouches `CART128/256/512.CPR` et `CARTCFG.CPR` sont dans [`build/`](build/), et aussi dans les [releases](../../releases). Le firmware de test PicoCPC `pioglitch4`, nécessaire à GLITCH et PINMAP, est dans [`firmware/pioglitch4/`](firmware/pioglitch4/README.md).
@@ -67,6 +69,8 @@ Il faut [RASM](https://github.com/EdouardBERGE/rasm) (testé avec la v3.3.0). La
 cd src
 for f in ramtest464 memtest leaktest maptest c3test gatest bursttest z80test pwrtest dsktest glitch glitch256 pinmap splitsna; do rasm $f.asm; done
 for n in 128 256 512; do rasm cart$n.asm; done      # cartouches CARTTEST
+python3 mkoplsong.py && rasm oplplay.asm           # OPLPLAY (musique : oplsong.inc)
+rasm pctest.asm                                      # PCTEST
 rasm cartcfg.asm                                     # cartouche CARTCFG
 python3 mkdsktest.py DSKTEST.BIN DSKTEST.DSK       # disquette de test (après dsktest)
 mv *.BIN *.CPR DSKTEST.DSK ../build/
@@ -86,6 +90,8 @@ mv *.BIN *.CPR DSKTEST.DSK ../build/
 | `glitch.asm` | `GLITCH.BIN` |
 | `glitch256.asm` | `GLITCH256.BIN` |
 | `pinmap.asm` | `PINMAP.BIN` |
+| `oplplay.asm` + `mkoplsong.py` | `OPLPLAY.BIN` |
+| `pctest.asm` | `PCTEST.BIN` |
 | `dsktest.asm` + `mkdsktest.py` | `DSKTEST.BIN`, `DSKTEST.DSK` |
 | `cart128.asm` / `cart256.asm` / `cart512.asm` (incluent `carttest.asm` et `cartfont.asm`) | `CART128.CPR` / `CART256.CPR` / `CART512.CPR` |
 
