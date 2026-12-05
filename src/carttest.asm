@@ -36,6 +36,9 @@
 ; =====================================================================
 
 VERSION equ 1
+        ifndef KIT
+KIT equ 0                       ; 1 : kit 6128+ (page d'explication, resultats vers la PicoCPC)
+        endif
         assert NP==8 || NP==16 || NP==32
 
 ; ---- RAM ----
@@ -230,6 +233,9 @@ ci2:    ld a,(hl)
         jr nz,ci2
         call KRAM1               ; A = 1 si la ROM basse se deplace (RMR2) = CPC+
         ld (v_plus),a
+        if KIT
+        call kc_intro            ; page d'explication, touche, START
+        endif
         call ct_screen
         call ct_show             ; compteurs a zero des le depart
         call ct_ei
@@ -254,6 +260,9 @@ cl1:    xor a
         inc hl
         ld (v_pass),hl
         call ct_show
+        if KIT
+        call kc_pass             ; P ... vers la PicoCPC, reglage en cours
+        endif
         jp ct_loop
 
 ;---------------------------------------------------------------------
@@ -854,7 +863,11 @@ ct_err: push hl
         jr nz,ce1
         inc hl
         inc (hl)
-ce1:    pop bc
+ce1:
+        if KIT
+        call kc_err              ; E ... vers la PicoCPC
+        endif
+        pop bc
         pop de
         pop hl
         ret
@@ -1283,6 +1296,9 @@ ct_mnop: db "PAS D'ASIC (CPC CLASSIQUE) : TESTS 6 ET 7 SAUTES",0
 ct_mcur: db "EN COURS : TEST ",0
 ct_mcpg: db " PAGE &",0
 
+        if KIT
+        include "pluskit/kitcart.inc"
+        endif
 ct_end:
         assert ct_end <= FONT+#100      ; le code ne doit pas atteindre la fonte (#3900)
 
