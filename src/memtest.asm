@@ -1,5 +1,5 @@
 ; =====================================================================
-;  MEMTEST - RAM d'EXTENSION (banques &7FC4..&7FFF, jusqu'a 512 Ko)
+;  MEMTEST - RAM d'EXTENSION (banques &7FC4..&7FFF, puis &7EC4..&7EFF : jusqu'a 1 Mo)
 ;  CPC 464 / 6128 (+ extensions, PicoCPC...) - RASM
 ;
 ;  1. Detection : chaque page de 16 Ko (config #C4 + banque*8 + page)
@@ -29,7 +29,7 @@
 ; =====================================================================
 
 MX_WIN  equ #4000
-MX_MAXP equ 32                  ; 32 pages = 512 Ko
+MX_MAXP equ 64                  ; 64 pages = 1 Mo (pages 32-63 par le port &7Exx)
 MX_ROUNDS equ 4                 ; tours de martelage par page avant de passer a la suivante
 
         org #8000
@@ -260,6 +260,14 @@ mx_r1:  ld de,#0700
         call lib_locate
         ld hl,mx_mpg
         call lib_prt
+        ld a,(mx_pg)
+        call lib_hex8
+        ld hl,mx_mpg2
+        call lib_prt
+        ld a,(mx_pg)
+        call mx_cfgof
+        ld a,(mx_pt)
+        call lib_hex8
         ld a,(mx_pg)
         call mx_cfgof
         call lib_hex8
@@ -864,8 +872,11 @@ mx_9err:
 ;---------------------------------------------------------------------
 ; A = config : OUT &7Fxx puis JP (HL) sans aucune instruction entre les deux.
 ;---------------------------------------------------------------------
-mx_xjump:                       ; A = config : OUT puis saut immediat en (HL)
-        ld b,#7F
+mx_xjump:                       ; A = config, port mx_pt : OUT puis saut immediat en (HL)
+        push af
+        ld a,(mx_pt)
+        ld b,a
+        pop af
         out (c),a
         jp (hl)
 
@@ -1001,12 +1012,20 @@ mx_ispres:                      ; NZ si la page (mx_pg) existe (preserve HL, DE)
         ret
 
 ;---------------------------------------------------------------------
-; Page (0-31) -> valeur de config : #C4 + banque*8 + (page and 3)
+; Page (0-63) -> valeur de config : #C4 + banque*8 + (page and 3)
 ; banque = page/4 (bits 3-5), page dans la banque = bits 0-1 (configs C4-C7).
+; Pages 32-63 (banques 8-15, au-dela de 512 Ko) : port &7Exx (A8 = 0), comme
+; les extensions de 1 Mo et plus ; port retenu dans mx_pt.
 ;---------------------------------------------------------------------
-mx_cfgof:                       ; A = page -> A = valeur de config
+mx_cfgof:                       ; A = page -> A = valeur de config, mx_pt = port
         push bc
         ld b,a
+        and #20
+        ld a,#7F
+        jr z,mx_cfo1
+        dec a
+mx_cfo1: ld (mx_pt),a
+        ld a,b
         and #1C
         add a,a
         ld c,a
@@ -1022,9 +1041,17 @@ mx_cfgof:                       ; A = page -> A = valeur de config
 ; La derniere config envoyee est memorisee dans mx_cf (affichee en cas d'erreur).
 ;---------------------------------------------------------------------
 mx_sel: call mx_cfgof           ; selectionne la page A en #4000
-mx_cfg: push bc                 ; A = config brute
+        jr mx_cfgp
+mx_cfg: push af                 ; A = config brute (port &7Fxx)
+        ld a,#7F
+        ld (mx_pt),a
+        pop af
+mx_cfgp: push bc                ; A = config, port mx_pt
         ld (mx_cf),a
-        ld bc,#7F00
+        push af
+        ld a,(mx_pt)
+        ld b,a
+        pop af
         out (c),a
         pop bc
         ret
@@ -1035,7 +1062,10 @@ mx_cfg: push bc                 ; A = config brute
 mx_selq:                        ; version rapide, preserve HL et DE
         call mx_cfgof
         ld (mx_cf),a
-        ld b,#7F
+        push af
+        ld a,(mx_pt)
+        ld b,a
+        pop af
         out (c),a
         ret
 
@@ -1231,6 +1261,8 @@ mx_err: ld sp,#C000
         ld (mx_ee),a
         ld a,(mx_cf)            ; config au moment de l'erreur
         ld (mx_ec),a
+        ld a,(mx_pt)
+        ld (mx_ep),a
         call mx_base            ; IMPERATIF avant d'afficher
         ld a,#4C
         call lib_border
@@ -1259,6 +1291,10 @@ mx_err: ld sp,#C000
         ld de,#0400
         call lib_locate
         ld hl,mx_me1
+        call lib_prt
+        ld a,(mx_ep)
+        call lib_hex8
+        ld hl,mx_me1b
         call lib_prt
         ld a,(mx_ec)
         call lib_hex8
@@ -1328,8 +1364,8 @@ mx_mpt:  db "Page testee : config &",0
 mx_m9:   db "Rafales PUSH/POP/LDI...         ",0
 mx_m10:  db "Execution de code (M1)...       ",0
 
-mx_m0:   db "MEMTEST - RAM d'extension (banques &7FC4-&7FFF, 512 Ko max)",0
-mx_mmap: db "Pages 0-31 : ",0
+mx_m0:   db "MEMTEST - RAM d'extension (&7FC4-&7FFF, puis &7EC4-&7EFF : 1 Mo max)",0
+mx_mmap: db "Pages 0-63 : ",0
 mx_md1:  db "Pages testees : &",0
 mx_md2:  db "   = banques de 64 Ko : &",0
 mx_manom: db "ANOMALIE : trou ou page partielle (!) -> testee quand meme pour detail",0
@@ -1337,11 +1373,13 @@ mx_mtour: db "  tour &",0
 mx_mnone: db "Aucune RAM d'extension detectee.",0
 mx_mpas: db "Passe : &",0
 mx_mrun: db "  en cours...       ",0
-mx_mpg:  db "Page config &",0
+mx_mpg:  db "Page &",0
+mx_mpg2: db "  OUT &",0
 mx_msw:  db "Commutation rapide + C1/C3...",0
 mx_mok:  db "Passe OK                     ",0
 mx_me0:  db "*** ERREUR - TEST ",0
-mx_me1:  db "Config &7F : &",0
+mx_me1:  db "Config &",0
+mx_me1b: db " : &",0
 mx_me2:  db "   adresse : &",0
 mx_me3:  db "Attendu : &",0
 mx_me4:  db "   lu : &",0
@@ -1355,6 +1393,8 @@ mx_pg:   db 0
 mx_n:    db 0
 mx_t:    db 0
 mx_cf:   db #C0
+mx_pt:   db #7F
+mx_ep:   db #7F
 mx_ec:   db 0
 mx_ea:   dw 0
 mx_ee:   db 0

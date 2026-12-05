@@ -1,16 +1,16 @@
-# MEMTEST — RAM paginée et extensions (jusqu'à 512 Ko)
+# MEMTEST — RAM paginée et extensions (jusqu'à 1 Mo)
 
 **Fichier :** `memtest.asm` + `cpclib.asm` · **Binaire :** `MEMTEST.BIN`
 
 ## But
-Tester **toute la RAM accessible par les configurations `&7FC4` à `&7FFF`** : 64 Ko supplémentaires d'un 6128, extensions 64 Ko à 512 Ko, RAM **émulée** (PicoCPC…). Vérifier aussi qu'aucune écriture destinée à l'extension ne **fuit** dans la RAM interne, et que la RAM supporte les accès en **rafale** et l'**exécution de code**.
+Tester **toute la RAM accessible par les configurations `&7FC4` à `&7FFF`, puis `&7EC4` à `&7EFF`** : 64 Ko supplémentaires d'un 6128, extensions 64 Ko à 1 Mo, RAM **émulée** (PicoCPC…). Vérifier aussi qu'aucune écriture destinée à l'extension ne **fuit** dans la RAM interne, et que la RAM supporte les accès en **rafale** et l'**exécution de code**.
 
 Complémentaire de **RAMTEST** (qui fait les 64 Ko de base). Pour valider toute la mémoire : passer les deux.
 
 ## Fonctionnement général
 - DI, ROM coupées, pile en #BFFF, programme en #8000.
 - Chaque page de 16 Ko est vue dans la **fenêtre #4000-#7FFF**.
-- Page *p* (0-31) → config `#C4 + (p/4)*8 + (p and 3)` (banque dans les bits 3-5, page dans les bits 0-1).
+- Page *p* (0-63) → config `#C4 + ((p/4) and 7)*8 + (p and 3)` (banque dans les bits 3-5, page dans les bits 0-1) ; pages 32-63 (banques 8-15) par le port `&7Exx` (A8 = 0), comme les extensions de 1 Mo. Sur un 6128, dont le décodage interne ignore A8, la banque 15 non fournie par l'extension montre les 64 Ko internes.
 - La RAM de base #4000-#7FFF (config C0) reçoit un **motif de référence** (`L xor H xor #3C`) : s'il change, c'est une **fuite**.
 
 ## 1. Détection (au démarrage)
@@ -68,5 +68,5 @@ N° de test (hexa) et nom, **config &7F** au moment de l'erreur, **adresse**, at
 ~30 s par page et par tour : 4 pages × 4 tours ≈ 2-3 min par passe ; nettement plus en 512 Ko. Réglable par `MX_ROUNDS`.
 
 ## Limites
-- 512 Ko maximum (port `&7Fxx` seul). Les extensions 1-4 Mo qui utilisent les bits d'adresse A8-A10 ne sont pas couvertes.
+- 1 Mo maximum (ports `&7Fxx` et `&7Exx`). Les extensions de 2 à 4 Mo, qui utilisent aussi A9-A10, ne sont pas couvertes.
 - C2 non testé.
