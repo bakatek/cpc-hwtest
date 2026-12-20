@@ -24,6 +24,9 @@
 ;     signature, donnees et execution (code lance depuis la RAM)
 ;   7 MAPPAGE &DF (CPC+ seulement) : &DF 0 -> page 1, &DF 7 -> page 3
 ;   8 INTERRUPTIONS : 6 par trame, routine d'interruption dans la cartouche
+;   9 ALEATOIRE : 256 blocs de 256 octets par passe, page, bloc et facon de lire au
+;     hasard (lent avec pause variable, normal, rafale LDI, commutation de page entre
+;     chaque octet) ; somme comparee a la table de la page 0 (mkcartsum.py), 20/12/2026
 ;  Les erreurs sont comptees ; le test continue (on attend un PLANTAGE).
 ;
 ;  Organisation des pages p >= 1 (vues en #C000 par &DF #80+p) :
@@ -85,10 +88,14 @@ v_e_p   equ VARS+#1B            ; page,
 v_e_a   equ VARS+#1C            ; adresse (16 bits),
 v_e_x   equ VARS+#1E            ; attendu,
 v_e_r   equ VARS+#1F            ; lu
-v_err   equ VARS+#20            ; 8 compteurs d'erreurs (16 bits)
-v_map   equ VARS+#30            ; etat des 32 pages
-v_psum  equ VARS+#50            ; somme POP de reference de chaque page (32 x 16 bits)
-V_LEN   equ #90
+v_err   equ VARS+#20            ; 9 compteurs d'erreurs (16 bits)
+v_rnd   equ VARS+#34            ; test 9 : generateur (16 bits),
+v_xblk  equ VARS+#36            ;   bloc tire,
+v_xdly  equ VARS+#37            ;   pause entre les octets,
+v_xq    equ VARS+#38            ;   autre page (commutation)
+v_map   equ VARS+#40            ; etat des 32 pages
+v_psum  equ VARS+#60            ; somme POP de reference de chaque page (32 x 16 bits)
+V_LEN   equ #A0
 
 ; =====================================================================
 ; Routine d'execution (test 4 et 6) : RELOGEABLE (JR/DJNZ seulement),
@@ -221,7 +228,9 @@ ci1:    out (c),c
         ld (K_STUB),a
         ld a,1
         ld (v_first),a
-        call ct_psums
+        call ct_ei               ; 20/12 : interruptions pendant le calcul (3,5 s en 512 Ko : un
+        call ct_psums            ; CPC sans interruption aussi longtemps passait pour plante)
+        di
         ; ASIC : deverrouillage puis detection (sans effet sur un CPC classique)
         ld hl,ct_useq
         ld b,#BC
@@ -249,6 +258,7 @@ ct_loop:
         call t_burst
         call t_exec
         call t_switch
+        call t_rand
         ld a,(v_plus)
         or a
         jr z,cl1
@@ -458,6 +468,172 @@ tl3:    ld a,(hl)
         ld a,(v_pg)
         inc a
         jr tl1
+
+;---------------------------------------------------------------------
+; TEST 9 - ALEATOIRE : page, bloc de 256 octets et facon de lire tires au
+; hasard ; somme 16 bits comparee a la table cs_tab (page 0, toujours servie
+; par la RAM de la PicoCPC). Erreur : ADR = debut du bloc, octets bas des sommes.
+;---------------------------------------------------------------------
+t_rand: ld a,9
+        call ct_cur
+        ld hl,(v_rnd)
+        ld a,h
+        or l
+        jr nz,r9tr0
+        ld hl,#ACE1
+        ld (v_rnd),hl
+r9tr0:    ld b,0                   ; 256 blocs
+tr_lp:  push bc
+        call ct_rnd
+        ld a,l                   ; page 1 .. NP-1
+        and NP-1
+        jr nz,r9tr1
+        inc a
+r9tr1:    ld (v_pg),a
+        ld a,h                   ; bloc 0 .. #3A
+        and 63
+        cp #3B
+        jr c,r9tr2
+        sub #3B
+r9tr2:    ld (v_xblk),a
+        call ct_rnd
+        ld a,l
+        and 31
+        ld (v_xdly),a
+        ld a,h                   ; autre page pour la commutation
+        and NP-1
+        ld (v_xq),a
+        ld a,(v_pg)
+        call ct_selp
+        ld a,(v_xblk)
+        add a,#C1
+        ld h,a
+        ld l,0
+        ld de,0
+        ld a,(v_rnd)             ; facon de lire
+        rrca
+        rrca
+        and 3
+        jp z,tr_slow
+        dec a
+        jp z,tr_norm
+        dec a
+        jp z,tr_ldi
+        ld b,0                   ; 3 : commutation (&DF autre page puis retour) avant chaque octet
+r9tq1:    push bc
+        ld a,(v_xq)
+        or #80
+        ld b,#DF
+        out (c),a
+        ld a,(v_pg)
+        or #80
+        out (c),a
+        ld a,(hl)
+        add a,e
+        ld e,a
+        jr nc,r9tq2
+        inc d
+r9tq2:    inc hl
+        pop bc
+        djnz r9tq1
+        jp tr_cmp
+tr_slow:                         ; 0 : pause variable entre les octets
+        ld b,0
+r9ts9:    ld a,(hl)
+        add a,e
+        ld e,a
+        jr nc,r9ts9b
+        inc d
+r9ts9b:   inc hl
+        ld a,(v_xdly)
+        inc a
+r9ts9c:   dec a
+        jr nz,r9ts9c
+        djnz r9ts9
+        jp tr_cmp
+tr_norm:                         ; 1 : lecture simple
+        ld b,0
+r9tn9:    ld a,(hl)
+        add a,e
+        ld e,a
+        jr nc,r9tn9b
+        inc d
+r9tn9b:   inc hl
+        djnz r9tn9
+        jp tr_cmp
+tr_ldi: push hl                  ; 2 : rafale de 256 LDI vers BUF, puis somme
+        ld de,BUF
+        repeat 256
+        ldi
+        rend
+        ld hl,BUF
+        ld de,0
+        ld b,0
+r9tl9:    ld a,(hl)
+        add a,e
+        ld e,a
+        jr nc,r9tl9b
+        inc d
+r9tl9b:   inc hl
+        djnz r9tl9
+        pop hl
+        inc h                    ; HL = fin du bloc, comme les autres facons
+tr_cmp: dec h                    ; HL = debut du bloc
+        push hl
+        push de                  ; somme lue
+        ld a,(v_pg)              ; attendu : cs_tab + ((p-1)*#3B + bloc)*2
+        dec a
+        ld hl,0
+        ld de,#3B
+        or a
+        jr z,r9tc2
+r9tc1:    add hl,de
+        dec a
+        jr nz,r9tc1
+r9tc2:    ld a,(v_xblk)
+        ld e,a
+        ld d,0
+        add hl,de
+        add hl,hl
+        ld de,cs_tab
+        add hl,de
+        ld a,(hl)
+        inc hl
+        ld h,(hl)
+        ld l,a                   ; HL = attendu
+        pop de                   ; DE = lu
+        or a
+        sbc hl,de
+        add hl,de
+        jr z,r9tc3
+        ld d,l                   ; D = attendu, E = lu (octets bas)
+        pop hl                   ; HL = adresse du bloc
+        push hl
+        ld a,9
+        call ct_err
+r9tc3:    pop hl
+        pop bc
+        dec b
+        jp nz,tr_lp
+        jp ct_upoff
+
+ct_rnd: ld hl,(v_rnd)            ; xorshift 16 bits (J. Metcalf)
+        ld a,h
+        rra
+        ld a,l
+        rra
+        xor h
+        ld h,a
+        ld a,l
+        rra
+        ld a,h
+        rra
+        xor l
+        ld l,a
+        xor h
+        ld h,a
+        ld (v_rnd),hl
+        ret
 
 ct_err2:                         ; erreur de donnee : HL adr, E attendu, A lu
         push de                  ; (preserve tous les registres)
@@ -1061,7 +1237,7 @@ sh2:    and 7
         djnz sh1
         ld hl,v_err              ; compteurs d'erreurs
         ld d,7
-        ld b,8
+        ld b,9
 sh3:    push bc
         push de
         push hl
@@ -1091,8 +1267,8 @@ sh3:    push bc
         call ct_loc
         ld a,(v_last)
         call ct_hex8
-        ld hl,v_err              ; total
-        ld b,8
+        ld hl,v_err              ; total (9 compteurs de 16 bits)
+        ld b,18
         xor a
 sh4:    or (hl)
         inc hl
@@ -1279,6 +1455,7 @@ ct_stab:
         db 0,12,"6  RMR2 : PAGES 0-7 EN #0000/#4000/#8000    &",0
         db 0,13,"7  MAPPAGE &DF 0 ET 7 (CPC+)                &",0
         db 0,14,"8  INTERRUPTIONS (6 PAR TRAME)              &",0
+        db 0,15,"9  ALEATOIRE : LENT/RAFALE/COMMUTATION      &",0
         db 0,16,"PASSES &       TRAMES &       INT/TRAME &   (DOIT ETRE 06)",0
         db 0,18,"DERNIERE ERREUR : TEST &   PAGE &   ADR &     ATTENDU &   LU &",0
         db 0,22,"BORD VERT = AUCUNE ERREUR  ROUGE = ERREUR  ECRAN FIGE = PLANTAGE",0
@@ -1298,6 +1475,14 @@ ct_mcpg: db " PAGE &",0
 
         if KIT
         include "pluskit/kitcart.inc"
+        endif
+cs_tab:                          ; test 9 : sommes des blocs (mkcartsum.py)
+        if NP==8
+        include "cartsum8.inc"
+        elseif NP==16
+        include "cartsum16.inc"
+        else
+        include "cartsum32.inc"
         endif
 ct_end:
         assert ct_end <= FONT+#100      ; le code ne doit pas atteindre la fonte (#3900)
